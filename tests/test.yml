@@ -1,0 +1,13 @@
+---
+- name: Test netconsole role
+  hosts: localhost
+  become: true
+  roles:
+    - role: netconsole
+      vars:
+        netconsole_enabled: true
+        netconsole_targets:
+          - ip: 2001:db8::10
+            port: 6666
+          - name: lab
+            ip: 192.0.2.10

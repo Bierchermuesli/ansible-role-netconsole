@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Re-resolve netconsole next hops
+Requisite=netconsole.service
+After=netconsole.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/netconsole-setup

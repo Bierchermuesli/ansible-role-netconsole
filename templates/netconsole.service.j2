@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+[Unit]
+Description=netconsole targets (kernel log over UDP)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/netconsole-setup
+ExecStop=/usr/local/sbin/netconsole-setup stop
+# e.g. no route or neighbour yet at boot
+Restart=on-failure
+RestartSec=30s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,120 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# Configure netconsole targets through configfs. netpoll sends frames
+# straight from the NIC driver without routing or neighbour lookups, so
+# the outgoing device, source address and next-hop MAC are resolved here
+# from the current routing table. Only rewrites a target when something
+# changed. "stop" tears all managed targets down. Only targets named
+# ansible-* are touched, anything else (e.g. from the kernel cmdline)
+# is left alone.
+set -eu
+
+CFS=/sys/kernel/config/netconsole
+LOCAL_PORT={{ netconsole_local_port }}
+EXTENDED={{ netconsole_extended | bool | ternary(1, 0) }}
+# name ip port
+TARGETS=(
+{% for t in netconsole_targets %}
+  "ansible-{{ t.name | default('t' ~ loop.index0) }} {{ t.ip }} {{ t.port | default(6666) }}"
+{% endfor %}
+)
+declare -A USERDATA=(
+{% for k, v in netconsole_userdata.items() %}
+  [{{ k | quote }}]={{ v | string | quote }}
+{% endfor %}
+)
+
+log() { echo "netconsole: $*" >&2; }
+
+teardown() {
+  local t=$1
+  [ -d "$t" ] || return 0
+  echo 0 > "$t/enabled" 2>/dev/null || true
+  if [ -d "$t/userdata" ]; then
+    for u in "$t"/userdata/*/; do [ -d "$u" ] && rmdir "$u"; done
+  fi
+  rmdir "$t"
+}
+
+# Next hop for a destination: "dev src mac".
+resolve() {
+  local dst=$1 route dev src via hop mac
+  route=$(ip route get "$dst" 2>/dev/null) || { log "no route to $dst"; return 1; }
+  dev=$(awk '{for (i=1;i<NF;i++) if ($i=="dev") print $(i+1)}' <<<"$route")
+  src=$(awk '{for (i=1;i<NF;i++) if ($i=="src") print $(i+1)}' <<<"$route")
+  via=$(awk '{for (i=1;i<NF;i++) if ($i=="via") print $(i+1)}' <<<"$route")
+  hop=${via:-$dst}
+  for _ in 1 2 3; do
+    mac=$(ip neigh show to "$hop" dev "$dev" | awk '{for (i=1;i<NF;i++) if ($i=="lladdr") print $(i+1)}')
+    [ -n "$mac" ] && break
+    # Empty neighbour cache: one ping makes the kernel resolve it.
+    ping -c1 -W1 -I "$dev" "$hop" >/dev/null 2>&1 || true
+  done
+  if [ -z "$dev" ] || [ -z "$src" ] || [ -z "$mac" ]; then
+    log "cannot resolve next hop for $dst (dev=$dev src=$src hop=$hop mac=$mac)"
+    return 1
+  fi
+  echo "$dev $src $mac"
+}
+
+setup() {
+  local name=$1 dst=$2 port=$3 t=$CFS/$1 dev src mac
+  read -r dev src mac < <(resolve "$dst") || return 1
+
+  if [ -d "$t" ] && [ "$(cat "$t/enabled")" = 1 ] \
+    && [ "$(cat "$t/dev_name")" = "$dev" ] \
+    && [ "$(cat "$t/local_ip")" = "$src" ] \
+    && [ "$(cat "$t/remote_ip")" = "$dst" ] \
+    && [ "$(cat "$t/remote_port")" = "$port" ] \
+    && [ "$(cat "$t/remote_mac")" = "$mac" ]; then
+    :
+  else
+    mkdir -p "$t"
+    echo 0 > "$t/enabled"
+    echo "$EXTENDED" > "$t/extended"
+    echo "$dev" > "$t/dev_name"
+    echo "$src" > "$t/local_ip"
+    echo "$dst" > "$t/remote_ip"
+    echo "$LOCAL_PORT" > "$t/local_port"
+    echo "$port" > "$t/remote_port"
+    echo "$mac" > "$t/remote_mac"
+    echo 1 > "$t/enabled"
+    log "$name: $src -> [$dst]:$port via $dev ($mac)"
+  fi
+
+  # userdata can be changed while enabled.
+  if [ "$EXTENDED" = 1 ] && [ -d "$t/userdata" ]; then
+    for k in "${!USERDATA[@]}"; do
+      mkdir -p "$t/userdata/$k"
+      [ "$(cat "$t/userdata/$k/value")" = "${USERDATA[$k]}" ] \
+        || echo "${USERDATA[$k]}" > "$t/userdata/$k/value"
+    done
+  fi
+}
+
+modprobe netconsole
+[ -d "$CFS" ] || { log "$CFS missing (configfs not mounted or no CONFIG_NETCONSOLE_DYNAMIC)"; exit 1; }
+
+declare -A WANT=()
+for spec in "${TARGETS[@]}"; do
+  read -r name _ _ <<<"$spec"
+  WANT[$name]=1
+done
+
+# Drop targets that are no longer configured, or everything on stop.
+for t in "$CFS"/ansible-*/; do
+  [ -d "$t" ] || continue
+  name=$(basename "$t")
+  if [ "${1:-}" = stop ] || [ -z "${WANT[$name]:-}" ]; then
+    teardown "${t%/}"
+  fi
+done
+[ "${1:-}" = stop ] && exit 0
+
+rc=0
+for spec in "${TARGETS[@]}"; do
+  read -r name ip port <<<"$spec"
+  setup "$name" "$ip" "$port" || rc=1
+done
+exit $rc

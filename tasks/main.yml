@@ -1,0 +1,84 @@
+---
+- name: Netconsole
+  when: netconsole_enabled | bool
+  block:
+    - name: Check targets
+      ansible.builtin.assert:
+        that:
+          - netconsole_targets | length > 0
+          - netconsole_targets | map(attribute='name', default='x') | select('match', '^[a-z0-9_-]+$') | list | length == netconsole_targets | length
+        fail_msg: "netconsole_targets needs at least one entry; names may only use [a-z0-9_-]"
+
+    - name: Load netconsole at boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/netconsole.conf
+        content: "netconsole\n"
+        mode: "0644"
+
+    - name: Set console loglevel
+      ansible.posix.sysctl:
+        name: kernel.printk
+        value: "{{ netconsole_console_loglevel }} 4 1 7"
+        sysctl_file: /etc/sysctl.d/60-netconsole.conf
+        reload: true
+      when: netconsole_console_loglevel is not none
+
+    - name: Install setup script
+      ansible.builtin.template:
+        src: netconsole-setup.j2
+        dest: /usr/local/sbin/netconsole-setup
+        mode: "0755"
+      notify: Restart netconsole
+
+    - name: Install systemd units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: /etc/systemd/system/{{ item }}
+        mode: "0644"
+      loop:
+        - netconsole.service
+        - netconsole-refresh.service
+        - netconsole-refresh.timer
+      notify: Restart netconsole
+
+    - name: Enable netconsole
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop:
+        - netconsole.service
+        - netconsole-refresh.timer
+
+- name: Remove netconsole
+  when: not netconsole_enabled | bool
+  block:
+    - name: Check for installed units
+      ansible.builtin.stat:
+        path: /etc/systemd/system/netconsole.service
+      register: _netconsole_unit
+
+    # Stopping runs netconsole-setup stop, which removes the targets.
+    - name: Stop netconsole
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop:
+        - netconsole-refresh.timer
+        - netconsole.service
+      when: _netconsole_unit.stat.exists
+
+    - name: Remove files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/netconsole.service
+        - /etc/systemd/system/netconsole-refresh.service
+        - /etc/systemd/system/netconsole-refresh.timer
+        - /usr/local/sbin/netconsole-setup
+        - /etc/modules-load.d/netconsole.conf
+        - /etc/sysctl.d/60-netconsole.conf
+      notify: Reload systemd

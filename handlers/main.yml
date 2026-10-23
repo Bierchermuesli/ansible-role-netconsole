@@ -1,0 +1,10 @@
+---
+- name: Restart netconsole
+  ansible.builtin.systemd:
+    name: netconsole.service
+    state: restarted
+    daemon_reload: true
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true

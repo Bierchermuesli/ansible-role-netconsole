@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Re-resolve netconsole next hops periodically
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec={{ netconsole_refresh_interval }}
+
+[Install]
+WantedBy=timers.target

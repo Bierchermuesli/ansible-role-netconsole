@@ -1,0 +1,32 @@
+---
+netconsole_enabled: false
+
+# Receivers. Each entry becomes one configfs target; name defaults to
+# the list index (t0, t1, ...). IPv4 or IPv6, one family per target.
+#   - ip: 2001:db8::10
+#     port: 6666
+#     name: home        # optional, [a-z0-9_-]
+netconsole_targets: []
+
+# Source port of the UDP packets.
+netconsole_local_port: 6665
+
+# Extended format: level, sequence number and key=value lines. Needed for
+# userdata, and what most receivers expect.
+netconsole_extended: true
+
+# Appended to every message as " key=value" lines (extended only, kernel
+# >= 6.9; silently skipped on older kernels). The receiver uses hostname
+# to identify the sender.
+netconsole_userdata:
+  hostname: "{{ inventory_hostname }}"
+
+# Console loglevel: only records with a level below this are printed to
+# consoles, netconsole included. 7 = everything but debug. Debian's
+# default of 4 drops warnings, null leaves kernel.printk alone.
+netconsole_console_loglevel: 7
+
+# Re-resolve route and gateway MAC periodically. netpoll bypasses the
+# neighbour table, so a changed gateway MAC would otherwise silently
+# stop delivery.
+netconsole_refresh_interval: 1h

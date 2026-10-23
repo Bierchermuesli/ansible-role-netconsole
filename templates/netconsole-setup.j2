@@ -58,8 +58,18 @@ resolve() {
   echo "$dev $src $mac"
 }
 
+# Write one configfs attribute of target $t. set -e does not apply here
+# (setup runs under ||), so every failure is reported and returned. bash
+# prints the errno, the kernel logs its reason to dmesg.
+wr() {
+  if ! printf '%s\n' "$2" > "$t/$1"; then
+    log "$name: writing '$2' to $1 failed, see dmesg"
+    return 1
+  fi
+}
+
 setup() {
-  local name=$1 dst=$2 port=$3 t=$CFS/$1 dev src mac
+  local name=$1 dst=$2 port=$3 t=$CFS/$1 dev src mac k
   read -r dev src mac < <(resolve "$dst") || return 1
 
   if [ -d "$t" ] && [ "$(cat "$t/enabled")" = 1 ] \
@@ -70,25 +80,34 @@ setup() {
     && [ "$(cat "$t/remote_mac")" = "$mac" ]; then
     :
   else
-    mkdir -p "$t"
-    echo 0 > "$t/enabled"
-    echo "$EXTENDED" > "$t/extended"
-    echo "$dev" > "$t/dev_name"
-    echo "$src" > "$t/local_ip"
-    echo "$dst" > "$t/remote_ip"
-    echo "$LOCAL_PORT" > "$t/local_port"
-    echo "$port" > "$t/remote_port"
-    echo "$mac" > "$t/remote_mac"
-    echo 1 > "$t/enabled"
+    mkdir -p "$t" || return 1
+    # Writing the current state again is rejected with EINVAL, and a new
+    # target starts disabled.
+    if [ "$(cat "$t/enabled")" = 1 ]; then
+      wr enabled 0 || return 1
+    fi
+    wr extended "$EXTENDED" \
+      && wr dev_name "$dev" \
+      && wr local_ip "$src" \
+      && wr remote_ip "$dst" \
+      && wr local_port "$LOCAL_PORT" \
+      && wr remote_port "$port" \
+      && wr remote_mac "$mac" \
+      && wr enabled 1 \
+      || return 1
     log "$name: $src -> [$dst]:$port via $dev ($mac)"
   fi
 
   # userdata can be changed while enabled.
   if [ "$EXTENDED" = 1 ] && [ -d "$t/userdata" ]; then
     for k in "${!USERDATA[@]}"; do
-      mkdir -p "$t/userdata/$k"
-      [ "$(cat "$t/userdata/$k/value")" = "${USERDATA[$k]}" ] \
-        || echo "${USERDATA[$k]}" > "$t/userdata/$k/value"
+      if ! mkdir -p "$t/userdata/$k" 2>/dev/null; then
+        log "$name: cannot create userdata $k, see dmesg"
+        return 1
+      fi
+      if [ "$(cat "$t/userdata/$k/value")" != "${USERDATA[$k]}" ]; then
+        wr "userdata/$k/value" "${USERDATA[$k]}" || return 1
+      fi
     done
   fi
 }

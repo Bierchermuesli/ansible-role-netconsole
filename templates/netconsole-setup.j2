@@ -72,9 +72,10 @@ setup() {
   local name=$1 dst=$2 port=$3 t=$CFS/$1 dev src mac k
   read -r dev src mac < <(resolve "$dst") || return 1
 
+  # local_ip is left out: where it can't be set (below) it is whatever
+  # netpoll picked and would never match.
   if [ -d "$t" ] && [ "$(cat "$t/enabled")" = 1 ] \
     && [ "$(cat "$t/dev_name")" = "$dev" ] \
-    && [ "$(cat "$t/local_ip")" = "$src" ] \
     && [ "$(cat "$t/remote_ip")" = "$dst" ] \
     && [ "$(cat "$t/remote_port")" = "$port" ] \
     && [ "$(cat "$t/remote_mac")" = "$mac" ]; then
@@ -86,16 +87,18 @@ setup() {
     if [ "$(cat "$t/enabled")" = 1 ]; then
       wr enabled 0 || return 1
     fi
-    wr extended "$EXTENDED" \
-      && wr dev_name "$dev" \
-      && wr local_ip "$src" \
-      && wr remote_ip "$dst" \
+    wr extended "$EXTENDED" && wr dev_name "$dev" || return 1
+    # 6.8.12-pve (seen on -43) rejects an IPv6 local_ip with ENAMETOOLONG.
+    # Left unset, netpoll takes the device's first global address on
+    # enable, which is fine as long as there is only one.
+    wr local_ip "$src" || log "$name: kernel rejected local_ip, netpoll picks the source address"
+    wr remote_ip "$dst" \
       && wr local_port "$LOCAL_PORT" \
       && wr remote_port "$port" \
       && wr remote_mac "$mac" \
       && wr enabled 1 \
       || return 1
-    log "$name: $src -> [$dst]:$port via $dev ($mac)"
+    log "$name: $(cat "$t/local_ip") -> [$dst]:$port via $dev ($mac)"
   fi
 
   # userdata can be changed while enabled.

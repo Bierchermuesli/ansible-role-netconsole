@@ -78,6 +78,10 @@ Vector `socket` source or `nc -lu`.
 - The device must support netpoll. Physical NICs, bonds, bridges and VLANs
   on top of those work. tun-based VPNs (WireGuard, Tailscale, OpenVPN) do
   not, so the receiver has to be reachable outside of them.
+- Proxmox kernel 6.8.12-pve (seen on -43) rejects writing an IPv6
+  `local_ip` (`ENAMETOOLONG`). The script then leaves it unset and netpoll
+  uses the device's first global address, so a device with several
+  addresses may send from a different one than `ip route get` suggests.
 - Packets are plain UDP: no encryption or authentication, no retransmits.
   On the receiver side, only accept them from the senders' addresses.
 - netconsole gets its messages from the console, so console noise grows
